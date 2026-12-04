@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/vela-core",
+    "crates/vela-storage",
+    "crates/vela-import",
+    "crates/vela-engine",
+    "crates/vela-ui",
+    "crates/vela-updater",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+directories = "5"
+url = "2"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+tao = "0.34"
+wry = "0.53"
+sha2 = "0.10"
+ureq = { version = "2", features = ["json"] }
+semver = "1"
+hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[package]
+name = "vela"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vela-core = { path = "crates/vela-core" }
+vela-storage = { path = "crates/vela-storage" }
+vela-import = { path = "crates/vela-import" }
+vela-engine = { path = "crates/vela-engine" }
+vela-ui = { path = "crates/vela-ui" }
+vela-updater = { path = "crates/vela-updater" }
+tao.workspace = true
+wry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

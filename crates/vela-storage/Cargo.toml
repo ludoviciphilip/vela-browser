@@ -1,0 +1,17 @@
+[package]
+name = "vela-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vela-core = { path = "../vela-core" }
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+directories.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

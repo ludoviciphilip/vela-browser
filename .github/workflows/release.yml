@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: vela-linux-x86_64.tar.gz
+            bin: vela
+            archive: tar
+          - os: macos-latest
+            asset: vela-macos-aarch64.tar.gz
+            bin: vela
+            archive: tar
+          - os: windows-latest
+            asset: vela-windows-x86_64.zip
+            bin: vela.exe
+            archive: zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package tar.gz (Unix)
+        if: matrix.archive == 'tar'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -C target/release -czf "dist/${{ matrix.asset }}" "${{ matrix.bin }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
+          else
+            (cd dist && shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
+          fi
+
+      - name: Package zip (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target\release\${{ matrix.bin }}" -DestinationPath "dist\${{ matrix.asset }}" -Force
+          $hash = (Get-FileHash "dist\${{ matrix.asset }}" -Algorithm SHA256).Hash.ToLower()
+          "$hash  ${{ matrix.asset }}" | Out-File -FilePath "dist\${{ matrix.asset }}.sha256" -Encoding ascii -NoNewline
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Consolidate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          for f in *.sha256; do
+            cat "$f"
+            echo ""
+          done | awk 'NF >= 2 { print $1 "  " $2 }' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/vela-linux-x86_64.tar.gz
+            release-assets/vela-linux-x86_64.tar.gz.sha256
+            release-assets/vela-macos-aarch64.tar.gz
+            release-assets/vela-macos-aarch64.tar.gz.sha256
+            release-assets/vela-windows-x86_64.zip
+            release-assets/vela-windows-x86_64.zip.sha256
+            release-assets/SHA256SUMS.txt

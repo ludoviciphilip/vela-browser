@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="vela-dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src {{SCRIPT_HASH}}; style-src {{STYLE_HASH}}; img-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';">
+  <title>Vela Browser</title>
+  <style>{{STYLES}}</style>
+</head>
+<body data-layout="vertical">
+  <div id="shell-root">
+    <!-- Barra de Abas Horizontal (modo Horizontal: 38px no topo) -->
+    <header id="top-tabbar" class="top-tabbar" aria-label="Abas abertas">
+      <div id="top-tabs-pinned" class="top-tabs-pinned"></div>
+      <div id="top-tabs-list" class="top-tabs-list" role="tablist"></div>
+      <div class="top-tabbar-actions">
+        <span id="top-tab-stats" class="tab-stats-pill" title="Abas hibernadas e ativas/warm">0 ☾ · 0</span>
+        <button id="btn-top-new-tab" class="icon-btn" type="button" title="Nova aba (Ctrl+T)" aria-label="Nova aba"></button>
+      </div>
+    </header>
+
+    <!-- Barra de Ferramentas Principal (44px) -->
+    <header id="toolbar" class="toolbar" aria-label="Barra de navegação">
+      <div class="toolbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" type="button" title="Alternar barra lateral (Ctrl+B)" aria-label="Alternar barra lateral"></button>
+        <button id="btn-back" class="icon-btn" type="button" title="Voltar" aria-label="Voltar" disabled></button>
+        <button id="btn-forward" class="icon-btn" type="button" title="Avançar" aria-label="Avançar" disabled></button>
+        <button id="btn-reload" class="icon-btn" type="button" title="Recarregar (Ctrl+R)" aria-label="Recarregar"></button>
+      </div>
+
+      <form id="omnibox-form" class="omnibox" autocomplete="off">
+        <span id="omnibox-security" class="omnibox-security" aria-hidden="true"></span>
+        <input id="omnibox-input" class="omnibox-input" type="text" placeholder="Pesquisar ou digitar endereço…" autocomplete="off" spellcheck="false" aria-label="Barra de endereço e pesquisa">
+        <button id="btn-bookmark" class="icon-btn omnibox-bookmark-btn" type="button" title="Favoritar página atual" aria-label="Favoritar página atual"></button>
+      </form>
+
+      <div class="toolbar-right">
+        <button id="btn-hibernate-inactive" class="icon-btn" type="button" title="Hibernar abas inativas (Ctrl+Shift+H)" aria-label="Hibernar abas inativas"></button>
+        <button id="btn-toggle-layout" class="icon-btn" type="button" title="Alternar layout Vertical / Horizontal" aria-label="Alternar layout"></button>
+        <button id="btn-command-palette" class="icon-btn" type="button" title="Command Palette (Ctrl+K)" aria-label="Abrir Command Palette"></button>
+        <button id="btn-update-badge" class="update-pill is-hidden" type="button" title="Atualização disponível via GitHub Releases">
+          <span class="update-pill-dot"></span>
+          <span id="update-pill-label">Atualizar</span>
+        </button>
+        <button id="btn-profile-pill" class="profile-pill" type="button" title="Gerenciar Perfis & Importação (Ctrl+Shift+M)" aria-label="Gerenciador de Perfis">
+          <span id="profile-pill-dot" class="profile-dot"></span>
+          <span id="profile-pill-name" class="profile-pill-name">Padrão</span>
+        </button>
+        <button id="btn-settings" class="icon-btn" type="button" title="Configurações & Performance" aria-label="Configurações"></button>
+      </div>
+    </header>
+
+    <!-- Barra Lateral de Abas (modo Vertical: 240px à esquerda) -->
+    <aside id="sidebar" class="sidebar" aria-label="Barra lateral de abas">
+      <div id="sidebar-pinned-section" class="sidebar-pinned-section is-hidden">
+        <div class="sidebar-section-label">Fixadas</div>
+        <div id="sidebar-pinned-grid" class="sidebar-pinned-grid"></div>
+      </div>
+
+      <div class="sidebar-tabs-scroll">
+        <div id="sidebar-tabs-list" class="sidebar-tabs-list" role="tablist"></div>
+      </div>
+
+      <footer id="sidebar-footer" class="sidebar-footer">
+        <div id="sidebar-tab-stats" class="sidebar-stats">0 hibernadas · 0 ativas/warm</div>
+        <div class="sidebar-footer-actions">
+          <button id="btn-sidebar-new-tab" class="sidebar-primary-btn" type="button" title="Nova aba (Ctrl+T)">
+            <span id="icon-sidebar-new-tab" class="btn-icon-slot"></span>
+            <span>Nova Aba</span>
+          </button>
+          <button id="btn-sidebar-hibernate" class="sidebar-secondary-btn" type="button" title="Hibernar abas inativas (Ctrl+Shift+H)">
+            <span id="icon-sidebar-hibernate" class="btn-icon-slot"></span>
+            <span>Hibernar</span>
+          </button>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- Área de Conteúdo (backdrop para WebView nativo) -->
+    <main id="content-area" class="content-area" aria-hidden="true">
+      <div id="content-empty-state" class="content-empty-state is-hidden">
+        <div class="empty-brand-mark">Vela</div>
+        <p class="empty-subtitle">Navegação leve com hibernação inteligente de abas.</p>
+        <button id="btn-empty-new-tab" class="btn-accent" type="button">+ Abrir Nova Aba</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal 1: Command Palette (Ctrl+K) -->
+  <div id="modal-command-palette" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="modal-card modal-palette">
+      <div class="palette-search-row">
+        <span id="palette-search-icon" class="palette-search-icon"></span>
+        <input id="palette-input" class="palette-input" type="text" placeholder="Buscar abas abertas, favoritos, histórico ou digitar URL…" autocomplete="off" spellcheck="false">
+        <kbd class="kbd-hint">ESC</kbd>
+      </div>
+      <div id="palette-results" class="palette-results" role="listbox"></div>
+      <div class="palette-footer">
+        <span><kbd class="kbd-mini">↑↓</kbd> navegar</span>
+        <span><kbd class="kbd-mini">Enter</kbd> abrir</span>
+        <span><kbd class="kbd-mini">Ctrl+Enter</kbd> nova aba</span>
+        <span><kbd class="kbd-mini">Esc</kbd> fechar</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Gerenciador de Perfis & Assistente de Importação (Ctrl+Shift+M) -->
+  <div id="modal-profiles" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="Perfis e Importação">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">Perfis &amp; Assistente de Importação</h2>
+          <p class="modal-subtitle">Isole sessões de trabalho ou importe favoritos e histórico de outros navegadores.</p>
+        </div>
+        <button id="btn-close-profiles" class="icon-btn" type="button" aria-label="Fechar"></button>
+      </div>
+
+      <div class="modal-body profiles-grid">
+        <!-- Coluna 1: Perfis do Vela -->
+        <section class="panel-section">
+          <h3 class="section-heading">Perfis do Vela</h3>
+          <div id="profiles-list" class="profiles-list"></div>
+
+          <form id="create-profile-form" class="subcard-form">
+            <h4 class="subcard-title">Criar novo perfil</h4>
+            <div class="form-row">
+              <label class="field-label" for="new-profile-name">Nome</label>
+              <input id="new-profile-name" class="text-input" type="text" maxlength="128" placeholder="Ex: Trabalho, Estudos…" required>
+            </div>
+            <div class="form-row split-two">
+              <div>
+                <label class="field-label" for="new-profile-theme">Tema</label>
+                <select id="new-profile-theme" class="select-input">
+                  <option value="vela_dark">Vela Dark</option>
+                  <option value="vela_light">Vela Light</option>
+                  <option value="midnight">Midnight</option>
+                  <option value="nord">Nord</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="new-profile-color">Cor</label>
+                <div id="new-profile-swatches" class="swatch-row"></div>
+              </div>
+            </div>
+            <button class="btn-accent full-width" type="submit">Criar Perfil</button>
+          </form>
+        </section>
+
+        <!-- Coluna 2: Assistente de Importação -->
+        <section class="panel-section">
+          <div class="section-header-row">
+            <h3 class="section-heading">Importar de outros navegadores</h3>
+            <button id="btn-detect-profiles" class="btn-secondary" type="button">Detectar perfis do Chrome / Firefox</button>
+          </div>
+
+          <div id="external-profiles-status" class="info-banner">
+            Clique em "Detectar perfis do Chrome / Firefox" para localizar perfis do Chrome, Chromium, Brave, Edge ou Firefox.
+          </div>
+
+          <div id="external-profiles-list" class="external-profiles-list"></div>
+
+          <div id="import-options-card" class="subcard-form is-hidden">
+            <h4 id="import-selected-title" class="subcard-title">Opções de importação</h4>
+            <div class="checkbox-group">
+              <label class="checkbox-label">
+                <input id="import-chk-bookmarks" type="checkbox" checked>
+                <span>Importar Favoritos</span>
+              </label>
+              <label class="checkbox-label">
+                <input id="import-chk-history" type="checkbox" checked>
+                <span>Importar Histórico</span>
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="import-new-profile-name">Nome do novo perfil (opcional)</label>
+              <input id="import-new-profile-name" class="text-input" type="text" maxlength="128" placeholder="Ex: Chrome Pessoal">
+            </div>
+            <div class="import-actions-row">
+              <button id="btn-import-new" class="btn-accent" type="button">Importar como novo perfil no Vela</button>
+              <button id="btn-import-merge" class="btn-secondary" type="button">Mesclar no perfil atual</button>
+            </div>
+          </div>
+
+          <div id="import-summary-card" class="import-summary-card is-hidden"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Configurações & Performance -->
+  <div id="modal-settings" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="Configurações e Performance">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">Configurações &amp; Performance</h2>
+          <p class="modal-subtitle">Personalize aparência, comportamento de hibernação de abas e atalhos do perfil ativo.</p>
+        </div>
+        <button id="btn-close-settings" class="icon-btn" type="button" aria-label="Fechar"></button>
+      </div>
+
+      <div class="modal-body settings-grid">
+        <section class="panel-section">
+          <h3 class="section-heading">Aparência &amp; Layout</h3>
+
+          <div class="setting-block">
+            <span class="field-label">Tema</span>
+            <div id="settings-theme-grid" class="theme-cards-grid"></div>
+          </div>
+
+          <div class="setting-block">
+            <span class="field-label">Cor de destaque do perfil</span>
+            <div class="accent-picker-row">
+              <div id="settings-accent-swatches" class="swatch-row"></div>
+              <input id="settings-accent-hex" class="text-input hex-input" type="text" maxlength="9" placeholder="#3b82f6" aria-label="Cor hexadecimal">
+            </div>
+          </div>
+
+          <div class="setting-block">
+            <span class="field-label">Layout da Shell</span>
+            <div class="segmented-control">
+              <button id="btn-layout-vertical" class="segmented-btn" type="button">Vertical (Sidebar)</button>
+              <button id="btn-layout-horizontal" class="segmented-btn" type="button">Horizontal (Topo)</button>
+            </div>
+          </div>
+
+          <div class="setting-block">
+            <label class="field-label" for="settings-search-engine">Mecanismo de busca padrão</label>
+            <select id="settings-search-engine" class="select-input">
+              <option value="duck_duck_go">DuckDuckGo</option>
+              <option value="google">Google</option>
+              <option value="brave">Brave Search</option>
+              <option value="startpage">Startpage</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-heading">Performance &amp; Hibernação de Abas</h3>
+
+          <div class="setting-block">
+            <label class="field-label" for="settings-idle-timeout">Hibernar abas inativas após</label>
+            <select id="settings-idle-timeout" class="select-input">
+              <option value="60">1 minuto</option>
+              <option value="300">5 minutos</option>
+              <option value="900">15 minutos</option>
+              <option value="1800">30 minutos</option>
+              <option value="0">Nunca (desativado)</option>
+            </select>
+          </div>
+
+          <div class="setting-block">
+            <div class="range-header">
+              <label class="field-label" for="settings-max-warm">Limite de abas Warm em memória</label>
+              <span id="settings-max-warm-value" class="value-badge">4</span>
+            </div>
+            <input id="settings-max-warm" class="range-input" type="range" min="2" max="12" step="1" value="4">
+          </div>
+
+          <div class="setting-block">
+            <label class="checkbox-label">
+              <input id="settings-show-hibernated-badge" type="checkbox" checked>
+              <span>Exibir badge ☾ e opacidade reduzida nas abas hibernadas</span>
+            </label>
+          </div>
+
+          <div class="setting-block">
+            <span class="field-label">Domínios protegidos contra hibernação (Whitelist)</span>
+            <form id="whitelist-form" class="whitelist-form">
+              <input id="whitelist-domain-input" class="text-input" type="text" maxlength="128" placeholder="ex: meet.google.com">
+              <button class="btn-secondary" type="submit">Adicionar</button>
+            </form>
+            <div id="whitelist-tags" class="whitelist-tags"></div>
+          </div>
+
+          <h3 class="section-heading shortcuts-heading">Atualizações (GitHub Releases)</h3>
+          <div id="updates-panel" class="subcard-form">
+            <div class="updates-header-row">
+              <div>
+                <div id="updates-version-label" class="profile-card-name">Vela</div>
+                <div id="updates-status-text" class="profile-card-sub">Pronto para verificar atualizações</div>
+              </div>
+              <button id="btn-check-updates" class="btn-secondary" type="button">Verificar atualizações</button>
+            </div>
+            <label class="checkbox-label">
+              <input id="settings-auto-check-updates" type="checkbox" checked>
+              <span>Verificar atualizações automaticamente ao iniciar</span>
+            </label>
+            <div id="update-available-card" class="update-available-card is-hidden">
+              <div id="update-available-title" class="import-summary-title"></div>
+              <div id="update-available-notes" class="profile-card-sub update-notes-text"></div>
+              <div class="import-actions-row">
+                <button id="btn-install-update" class="btn-accent" type="button">Baixar e instalar</button>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="section-heading shortcuts-heading">Atalhos de Teclado</h3>
+          <div id="shortcuts-table" class="shortcuts-table"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Container de Notificações Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script>{{SCRIPT}}</script>
+</body>
+</html>
