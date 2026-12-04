@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -6,16 +8,18 @@ use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::keyboard::{Key, ModifiersState};
-use tao::window::WindowBuilder;
+use tao::window::{Icon, WindowBuilder};
 use tracing::{error, info, warn};
 use vela_core::ipc::{
-    BrowserSnapshot, CoreEvent, ImportTargetMode, ProfileId, ProfileSettings, SearchItem,
-    SearchItemKind, SourceBrowserKind, TabId, UiCommand, UpdateState, encode_core_event_script,
-    parse_ui_command,
+    BrowserSnapshot, CoreEvent, HomeShortcut, ImportTargetMode, MAX_HOME_SHORTCUTS, ProfileId,
+    ProfileSettings, SearchItem, SearchItemKind, SourceBrowserKind, TabId, UiCommand, UpdateState,
+    encode_core_event_script, parse_ui_command,
 };
 use vela_core::layout::{ViewportRect, compute_viewport_rect};
 use vela_core::tabs::{RestoredTabSpec, TabManager, normalize_domain};
-use vela_core::url_policy::{is_allowed_navigation_url, normalize_input_to_url};
+use vela_core::url_policy::{
+    is_allowed_import_url, is_allowed_navigation_url, normalize_input_to_url,
+};
 use vela_engine::{AppEvent, WebEngine, WryEngine};
 use vela_import::{
     DiscoveredBrowserProfile, detect_external_profiles, import_chrome_profile,
@@ -96,20 +100,23 @@ impl BrowserController {
     }
 
     fn viewport_rect(&self) -> ViewportRect {
-        let win = self.engine.window();
-        let size = win.inner_size().to_logical::<f64>(win.scale_factor());
+        let (width, height) = self.engine.content_size();
         let settings = self.active_settings();
         compute_viewport_rect(
-            size.width,
-            size.height,
+            width,
+            height,
             settings.layout_mode,
             settings.sidebar_collapsed,
         )
     }
 
+    fn sync_bounds_to_container(&self) {
+        let (width, height) = self.engine.content_size();
+        let _ = self.engine.set_shell_bounds(width, height);
+        self.resize_active_tab_webview();
+    }
+
     fn restore_active_profile_session(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let profile_id = self.active_profile_id();
-        let webview_dir = self.registry.profile_webview_dir(&profile_id)?;
         let session = self.db.load_session()?;
         let now = Instant::now();
 
@@ -121,15 +128,7 @@ impl BrowserController {
                 true,
                 now,
             );
-            let bounds = self.viewport_rect();
-            self.engine.create_tab_webview(
-                &profile_id,
-                &webview_dir,
-                id,
-                DEFAULT_HOME_URL,
-                bounds,
-                !self.overlay_open,
-            )?;
+            self.ensure_tab_webview_visible(id);
         } else {
             let specs = session
                 .into_iter()
@@ -141,18 +140,7 @@ impl BrowserController {
                 })
                 .collect();
             if let Some(active_id) = self.tabs.restore_session_tabs(specs, now) {
-                if let Some(active_tab) = self.tabs.get(active_id) {
-                    let url = active_tab.url.clone();
-                    let bounds = self.viewport_rect();
-                    self.engine.create_tab_webview(
-                        &profile_id,
-                        &webview_dir,
-                        active_id,
-                        &url,
-                        bounds,
-                        !self.overlay_open,
-                    )?;
-                }
+                self.ensure_tab_webview_visible(active_id);
             }
         }
 
@@ -235,6 +223,18 @@ impl BrowserController {
 
     fn ensure_tab_webview_visible(&mut self, tab_id: TabId) {
         let profile_id = self.active_profile_id();
+        let Some(url) = self.tabs.get(tab_id).map(|t| t.url.clone()) else {
+            return;
+        };
+
+        // Home/newtab pages are rendered natively inside the Shell UI (`#home-view`),
+        // saving child WebView memory until the user navigates to an external page.
+        if is_shell_home_url(&url) {
+            self.engine.destroy_tab_webview(&profile_id, tab_id);
+            self.tabs.set_loading(tab_id, false);
+            return;
+        }
+
         let bounds = self.viewport_rect();
         if self.engine.has_tab_webview(&profile_id, tab_id) {
             let _ = self.engine.set_tab_bounds(&profile_id, tab_id, bounds);
@@ -244,9 +244,6 @@ impl BrowserController {
             return;
         }
 
-        let Some(url) = self.tabs.get(tab_id).map(|t| t.url.clone()) else {
-            return;
-        };
         let Ok(webview_dir) = self.registry.profile_webview_dir(&profile_id) else {
             return;
         };
@@ -302,6 +299,7 @@ impl BrowserController {
     fn handle_ui_command(&mut self, cmd: UiCommand) {
         match cmd {
             UiCommand::Ready => {
+                self.sync_bounds_to_container();
                 self.sync_state();
                 self.send_event(&CoreEvent::UpdateStatus {
                     state: self.update_state.clone(),
@@ -431,13 +429,20 @@ impl BrowserController {
                 };
                 let profile_id = self.active_profile_id();
                 self.tabs.set_url(active_id, target_url.clone());
-                self.tabs.set_loading(active_id, true);
-                if self.engine.has_tab_webview(&profile_id, active_id) {
-                    if let Err(err) = self.engine.load_url(&profile_id, active_id, &target_url) {
-                        self.send_toast(err.to_string(), true);
-                    }
+                if is_shell_home_url(&target_url) {
+                    self.tabs.set_title(active_id, "Nova Aba".to_string());
+                    self.tabs.set_loading(active_id, false);
+                    self.engine.destroy_tab_webview(&profile_id, active_id);
                 } else {
-                    self.ensure_tab_webview_visible(active_id);
+                    self.tabs.set_loading(active_id, true);
+                    if self.engine.has_tab_webview(&profile_id, active_id) {
+                        if let Err(err) = self.engine.load_url(&profile_id, active_id, &target_url)
+                        {
+                            self.send_toast(err.to_string(), true);
+                        }
+                    } else {
+                        self.ensure_tab_webview_visible(active_id);
+                    }
                 }
                 self.refresh_tab_bookmarks();
                 self.persist_session();
@@ -457,6 +462,13 @@ impl BrowserController {
             }
             UiCommand::Reload => {
                 if let Some(active_id) = self.tabs.active_tab_id() {
+                    if let Some(tab) = self.tabs.get(active_id) {
+                        if is_shell_home_url(&tab.url) {
+                            self.tabs.set_loading(active_id, false);
+                            self.sync_state();
+                            return;
+                        }
+                    }
                     self.tabs.set_loading(active_id, true);
                     let _ = self.engine.reload(&self.active_profile_id(), active_id);
                     self.sync_state();
@@ -493,7 +505,7 @@ impl BrowserController {
                     self.send_toast(err.to_string(), true);
                     return;
                 }
-                self.resize_active_tab_webview();
+                self.sync_bounds_to_container();
                 self.sync_state();
             }
             UiCommand::ToggleSidebar => {
@@ -507,26 +519,26 @@ impl BrowserController {
                     self.send_toast(err.to_string(), true);
                     return;
                 }
-                self.resize_active_tab_webview();
+                self.sync_bounds_to_container();
                 self.sync_state();
             }
             UiCommand::SetOverlayOpen { open } => {
                 self.overlay_open = open;
                 let profile_id = self.active_profile_id();
-                if let Some(active_id) = self.tabs.active_tab_id() {
-                    if self.engine.has_tab_webview(&profile_id, active_id) {
-                        if !open {
-                            let _ = self.engine.set_tab_bounds(
-                                &profile_id,
-                                active_id,
-                                self.viewport_rect(),
-                            );
-                        }
-                        let _ = self.engine.set_tab_visible(&profile_id, active_id, !open);
-                    }
-                }
                 if open {
+                    self.engine.hide_profile_tab_webviews(&profile_id);
                     let _ = self.engine.focus_shell();
+                } else {
+                    self.sync_bounds_to_container();
+                    if let Some(active_id) = self.tabs.active_tab_id() {
+                        if let Some(tab) = self.tabs.get(active_id) {
+                            if !is_shell_home_url(&tab.url)
+                                && self.engine.has_tab_webview(&profile_id, active_id)
+                            {
+                                let _ = self.engine.set_tab_visible(&profile_id, active_id, true);
+                            }
+                        }
+                    }
                 }
             }
             UiCommand::Search { query } => {
@@ -608,7 +620,149 @@ impl BrowserController {
             UiCommand::InstallUpdate => {
                 self.start_update_install();
             }
+            UiCommand::AddHomeShortcut { title, url } => {
+                self.handle_add_home_shortcut(title, url);
+            }
+            UiCommand::UpdateHomeShortcut { id, title, url } => {
+                self.handle_update_home_shortcut(id, title, url);
+            }
+            UiCommand::RemoveHomeShortcut { id } => {
+                self.handle_remove_home_shortcut(id);
+            }
         }
+    }
+
+    fn normalize_shortcut_url(&self, raw_url: &str) -> Result<String, String> {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty() {
+            return Err("Informe a URL do atalho".to_string());
+        }
+        let settings = self.active_settings();
+        let candidate = normalize_input_to_url(trimmed, settings.search_engine)
+            .map_err(|e| e.to_string())?;
+        let parsed = is_allowed_import_url(&candidate).map_err(|e| e.to_string())?;
+        Ok(parsed.to_string())
+    }
+
+    fn handle_add_home_shortcut(&mut self, title: String, raw_url: String) {
+        let clean_title = title.trim().to_string();
+        if clean_title.is_empty() {
+            self.send_toast("Informe um nome para o atalho", true);
+            return;
+        }
+        let url = match self.normalize_shortcut_url(&raw_url) {
+            Ok(u) => u,
+            Err(err) => {
+                self.send_toast(err, true);
+                return;
+            }
+        };
+
+        let profile_id = self.active_profile_id();
+        let mut settings = self.active_settings();
+        if settings.home_shortcuts.len() >= MAX_HOME_SHORTCUTS {
+            self.send_toast(
+                format!("Limite de {MAX_HOME_SHORTCUTS} atalhos atingido"),
+                true,
+            );
+            return;
+        }
+
+        let mut base_id: String = clean_title
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        base_id = base_id.trim_matches('-').to_string();
+        if base_id.is_empty() {
+            base_id = "shortcut".to_string();
+        }
+        let mut candidate_id = base_id.clone();
+        let mut suffix = 2usize;
+        while settings.home_shortcuts.iter().any(|s| s.id == candidate_id) {
+            candidate_id = format!("{base_id}-{suffix}");
+            suffix += 1;
+        }
+
+        settings.home_shortcuts.push(HomeShortcut {
+            id: candidate_id,
+            title: clean_title,
+            url,
+        });
+        if let Err(err) = self
+            .registry
+            .update_profile_settings(&profile_id, settings)
+        {
+            self.send_toast(err.to_string(), true);
+            return;
+        }
+        self.sync_state();
+        self.send_toast("Atalho adicionado à tela inicial", false);
+    }
+
+    fn handle_update_home_shortcut(&mut self, id: String, title: String, raw_url: String) {
+        let clean_title = title.trim().to_string();
+        if clean_title.is_empty() {
+            self.send_toast("Informe um nome para o atalho", true);
+            return;
+        }
+        let url = match self.normalize_shortcut_url(&raw_url) {
+            Ok(u) => u,
+            Err(err) => {
+                self.send_toast(err, true);
+                return;
+            }
+        };
+
+        let profile_id = self.active_profile_id();
+        let mut settings = self.active_settings();
+        let Some(existing) = settings.home_shortcuts.iter_mut().find(|s| s.id == id) else {
+            self.send_toast("Atalho não encontrado", true);
+            return;
+        };
+        existing.title = clean_title;
+        existing.url = url;
+
+        if let Err(err) = self
+            .registry
+            .update_profile_settings(&profile_id, settings)
+        {
+            self.send_toast(err.to_string(), true);
+            return;
+        }
+        self.sync_state();
+        self.send_toast("Atalho atualizado", false);
+    }
+
+    fn handle_remove_home_shortcut(&mut self, id: String) {
+        let profile_id = self.active_profile_id();
+        let mut settings = self.active_settings();
+        let before = settings.home_shortcuts.len();
+        settings.home_shortcuts.retain(|s| s.id != id);
+        if settings.home_shortcuts.len() == before {
+            return;
+        }
+        if let Err(err) = self
+            .registry
+            .update_profile_settings(&profile_id, settings)
+        {
+            self.send_toast(err.to_string(), true);
+            return;
+        }
+        self.sync_state();
+        self.send_toast("Atalho removido", false);
+    }
+
+    fn trigger_global_shortcut(&self, action: &str) {
+        if matches!(
+            action,
+            "focus_omnibox" | "command_palette" | "profiles" | "settings" | "escape"
+        ) {
+            let _ = self.engine.focus_shell();
+        }
+        self.send_event(&CoreEvent::ShortcutTriggered {
+            action: action.to_string(),
+        });
     }
 
     fn set_update_state(&mut self, state: UpdateState) {
@@ -1003,8 +1157,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    let window_icon = Icon::from_rgba(
+        include_bytes!("../assets/icons/vela-64.rgba").to_vec(),
+        64,
+        64,
+    )
+    .ok();
+
     let window = WindowBuilder::new()
         .with_title("Vela Browser")
+        .with_window_icon(window_icon)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(720.0, 480.0))
         .build(&event_loop)?;
@@ -1046,30 +1208,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::KeyboardInput { event, .. },
                 ..
             } if event.state == ElementState::Pressed && !event.repeat => {
-                // Global shortcut dispatch for when tao receives window key events
-                // outside the Shell WebView (e.g. while a Child WebView is focused).
                 if let Some(action) = match_shortcut(&event.logical_key, modifiers) {
-                    if matches!(
-                        action,
-                        "focus_omnibox" | "command_palette" | "profiles" | "settings" | "escape"
-                    ) {
-                        let _ = controller.engine.focus_shell();
+                    #[cfg(target_os = "linux")]
+                    let should_dispatch = action == "escape";
+                    #[cfg(not(target_os = "linux"))]
+                    let should_dispatch = true;
+
+                    if should_dispatch {
+                        controller.trigger_global_shortcut(action);
                     }
-                    controller.send_event(&CoreEvent::ShortcutTriggered {
-                        action: action.to_string(),
-                    });
                 }
             }
             Event::WindowEvent {
-                event: WindowEvent::Resized(new_size),
+                event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
-                let scale = controller.engine.window().scale_factor();
-                let logical = new_size.to_logical::<f64>(scale);
-                let _ = controller
-                    .engine
-                    .set_shell_bounds(logical.width, logical.height);
-                controller.resize_active_tab_webview();
+                controller.sync_bounds_to_container();
             }
             Event::UserEvent(app_event) => match app_event {
                 AppEvent::IpcRaw(raw) => match parse_ui_command(&raw) {
@@ -1097,10 +1251,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 AppEvent::HibernationTick => controller.handle_hibernation_tick(),
                 AppEvent::BackgroundUpdateReady => controller.drain_updater_messages(),
+                AppEvent::ContainerResized { width, height } => {
+                    let _ = controller.engine.set_shell_bounds(width, height);
+                    controller.resize_active_tab_webview();
+                }
+                AppEvent::GlobalShortcut(action) => controller.trigger_global_shortcut(action),
             },
             _ => {}
         }
     });
+}
+
+fn is_shell_home_url(url: &str) -> bool {
+    matches!(
+        url.trim(),
+        "vela://home" | "vela://home/" | "vela://newtab" | "vela://newtab/"
+    )
 }
 
 fn match_shortcut(key: &Key, modifiers: ModifiersState) -> Option<&'static str> {

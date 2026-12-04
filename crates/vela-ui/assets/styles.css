@@ -111,6 +111,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -133,9 +134,11 @@ select {
 
 /* Shell Grid: sincronizado com --toolbar-h (44px), --tabbar-h (38px), --sidebar-w (240px) */
 #shell-root {
+  position: fixed;
+  inset: 0;
   display: grid;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background: var(--bg-canvas);
   transition: grid-template-columns var(--transition-layout), grid-template-rows var(--transition-layout);
@@ -231,6 +234,8 @@ body[data-layout="horizontal"] #btn-toggle-sidebar {
 /* Toolbar (44px) */
 .toolbar {
   grid-area: toolbar;
+  position: relative;
+  z-index: 20;
   height: var(--toolbar-h);
   min-height: var(--toolbar-h);
   max-height: var(--toolbar-h);
@@ -1487,4 +1492,264 @@ body.sidebar-collapsed .sidebar {
   white-space: pre-wrap;
   max-height: 96px;
   overflow-y: auto;
+}
+
+/* Tela Inicial (Home / Nova Aba) */
+.home-view {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 48px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 36px;
+  background: radial-gradient(circle at top center, color-mix(in srgb, var(--accent) 11%, transparent), transparent 58%);
+}
+
+.home-hero {
+  width: 100%;
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4vh;
+}
+
+.home-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.home-brand-mark {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--text-primary);
+}
+
+.home-engine-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--text-primary);
+}
+
+.home-subtitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.home-search-box {
+  width: 100%;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 16px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.home-search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 12px 34px rgba(0, 0, 0, 0.28);
+}
+
+.home-search-icon {
+  color: var(--text-muted);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.home-search-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.home-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  user-select: text;
+}
+
+.home-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.home-search-submit {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.home-shortcuts-section {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.home-shortcuts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.home-shortcuts-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.home-add-shortcut-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.home-shortcut-editor {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.home-editor-fields {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 8px;
+}
+
+.home-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.home-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.home-shortcut-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  min-width: 0;
+}
+
+.home-shortcut-card:hover {
+  background: var(--bg-elevated);
+  border-color: var(--accent-border);
+  transform: translateY(-1px);
+}
+
+.home-shortcut-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.home-shortcut-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-shortcut-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-shortcut-domain {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-shortcut-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: none;
+  gap: 2px;
+}
+
+.home-shortcut-card:hover .home-shortcut-actions {
+  display: flex;
+}
+
+.home-shortcut-action-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.home-shortcut-action-btn:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.home-shortcut-action-btn.is-remove:hover {
+  color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .home-editor-fields {
+    grid-template-columns: 1fr;
+  }
 }

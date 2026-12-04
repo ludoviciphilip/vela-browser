@@ -49,6 +49,9 @@ Tagged by `"type"` in `snake_case`:
 | `import_external_profile` | `detected_id: string`, `mode: "new_profile" \| "merge_current"`, `new_profile_name: string \| null`, `import_bookmarks: bool`, `import_history: bool` | Imports bookmarks/history from a detected profile by opaque `detected_id`. |
 | `check_for_updates` | — | Triggers a background check against GitHub Releases. |
 | `install_update` | — | Downloads, verifies SHA-256, and stages/installs the pending release. |
+| `add_home_shortcut` | `title: string`, `url: string` | Adds a customizable shortcut tile (`http`/`https`) to the active profile's home screen (`MAX_HOME_SHORTCUTS = 24`). |
+| `update_home_shortcut` | `id: string`, `title: string`, `url: string` | Updates an existing home shortcut's title and validated URL. |
+| `remove_home_shortcut` | `id: string` | Removes a shortcut from the active profile's home screen. |
 
 ---
 
@@ -72,6 +75,7 @@ Tagged by `"type"` in `snake_case`:
 ## Key Shared Enums
 
 - **`ThemeKind`:** `"vela_dark"`, `"vela_light"`, `"midnight"`, `"nord"`
-- **`SearchEngine`:** `"duck_duck_go"`, `"google"`, `"brave"`, `"startpage"`
+- **`SearchEngine`:** `"google"` (default), `"duck_duck_go"`, `"brave"`, `"startpage"`
+- **`HomeShortcut`:** `{ id: string, title: string, url: string }` (stored in `ProfileSettings.home_shortcuts`, max 24)
 - **`SourceBrowserKind`:** `"chrome"`, `"chromium"`, `"brave"`, `"edge"`, `"firefox"`
 - **`TabLifecycleKind`:** `"active"`, `"warm"`, `"hibernated"`

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vela Browser
+Comment=Fast, low-RAM cross-platform web browser written in Rust
+Exec=vela %U
+Icon=vela
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=vela
+Terminal=false

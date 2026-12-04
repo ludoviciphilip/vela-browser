@@ -42,6 +42,20 @@
     firefox: "Mozilla Firefox",
   };
 
+  const SEARCH_ENGINE_LABELS = {
+    google: "Google",
+    duck_duck_go: "DuckDuckGo",
+    brave: "Brave Search",
+    startpage: "Startpage",
+  };
+
+  const DEFAULT_HOME_SHORTCUTS = [
+    { id: "google", title: "Google", url: "https://www.google.com" },
+    { id: "github", title: "GitHub", url: "https://github.com" },
+    { id: "youtube", title: "YouTube", url: "https://www.youtube.com" },
+    { id: "wikipedia", title: "Wikipedia", url: "https://www.wikipedia.org" },
+  ];
+
   const DEFAULT_SETTINGS = {
     theme: "vela_dark",
     accent_color: "#3b82f6",
@@ -50,9 +64,10 @@
     idle_timeout_secs: 300,
     max_warm_tabs: 4,
     show_hibernated_badge: true,
-    search_engine: "duck_duck_go",
+    search_engine: "google",
     hibernation_whitelist: [],
     auto_check_updates: true,
+    home_shortcuts: DEFAULT_HOME_SHORTCUTS.slice(),
   };
 
   const state = {
@@ -76,6 +91,11 @@
       status: "idle",
       current_version: "0.1.0",
     },
+    homeEditor: {
+      open: false,
+      editingId: null,
+    },
+    lastHomeTabId: null,
     overlayStack: [],
     lastSentOverlayOpen: false,
     palette: {
@@ -368,6 +388,14 @@
         patch.hibernation_whitelist !== undefined
           ? patch.hibernation_whitelist.slice()
           : (cur.hibernation_whitelist || []).slice(),
+      auto_check_updates:
+        patch.auto_check_updates !== undefined
+          ? patch.auto_check_updates
+          : cur.auto_check_updates !== false,
+      home_shortcuts:
+        patch.home_shortcuts !== undefined
+          ? patch.home_shortcuts.slice()
+          : (cur.home_shortcuts || DEFAULT_HOME_SHORTCUTS).slice(),
     };
   }
 
@@ -415,8 +443,23 @@
   /* =========================================================================
    * Renderização de Toolbar & Abas
    * ========================================================================= */
+  function isHomeTabUrl(url) {
+    if (typeof url !== "string") return false;
+    const clean = url.trim();
+    return (
+      clean === "vela://home" ||
+      clean === "vela://home/" ||
+      clean === "vela://newtab" ||
+      clean === "vela://newtab/"
+    );
+  }
+
   function renderToolbar() {
     const activeTab = getActiveTab();
+    const settings = state.snapshot.settings || DEFAULT_SETTINGS;
+    const engineName = SEARCH_ENGINE_LABELS[settings.search_engine] || "Google";
+    dom.omniboxInput.placeholder =
+      "Pesquisar no " + engineName + " ou digitar endereço…";
 
     dom.btnBack.disabled = !activeTab || !activeTab.can_go_back;
     dom.btnForward.disabled = !activeTab || !activeTab.can_go_forward;
@@ -424,14 +467,14 @@
     dom.btnReload.classList.toggle("is-spinning", Boolean(activeTab && activeTab.is_loading));
 
     if (activeTab) {
+      const url = activeTab.url || "";
       if (document.activeElement !== dom.omniboxInput) {
-        dom.omniboxInput.value = activeTab.url || "";
+        dom.omniboxInput.value = isHomeTabUrl(url) ? "" : url;
       }
-      dom.btnBookmark.disabled = false;
+      dom.btnBookmark.disabled = isHomeTabUrl(url);
       dom.btnBookmark.classList.toggle("is-bookmarked", Boolean(activeTab.is_bookmarked));
       setButtonIcon(dom.btnBookmark, activeTab.is_bookmarked ? "star-filled" : "star");
 
-      const url = activeTab.url || "";
       dom.omniboxSecurity.classList.remove("is-secure", "is-insecure");
       if (url.startsWith("https://")) {
         dom.omniboxSecurity.classList.add("is-secure");
@@ -628,10 +671,160 @@
     dom.contentEmptyState.classList.toggle("is-hidden", tabs.length > 0);
   }
 
+  function openHomeShortcutEditor(shortcut) {
+    state.homeEditor.open = true;
+    state.homeEditor.editingId = shortcut ? shortcut.id : null;
+    if (dom.homeShortcutEditor) {
+      dom.homeShortcutEditor.classList.remove("is-hidden");
+    }
+    if (dom.homeShortcutTitle) {
+      dom.homeShortcutTitle.value = shortcut ? shortcut.title : "";
+      dom.homeShortcutTitle.focus();
+    }
+    if (dom.homeShortcutUrl) {
+      dom.homeShortcutUrl.value = shortcut ? shortcut.url : "";
+    }
+  }
+
+  function closeHomeShortcutEditor() {
+    state.homeEditor.open = false;
+    state.homeEditor.editingId = null;
+    if (dom.homeShortcutEditor) {
+      dom.homeShortcutEditor.classList.add("is-hidden");
+    }
+    if (dom.homeShortcutTitle) dom.homeShortcutTitle.value = "";
+    if (dom.homeShortcutUrl) dom.homeShortcutUrl.value = "";
+  }
+
+  function extractHostLabel(rawUrl) {
+    try {
+      return new URL(rawUrl).hostname.replace(/^www\./, "");
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
+  function renderHomeView() {
+    if (!dom.homeView) return;
+    const activeTab = getActiveTab();
+    const showHome = Boolean(activeTab && isHomeTabUrl(activeTab.url));
+    dom.homeView.classList.toggle("is-hidden", !showHome);
+
+    if (!showHome) {
+      state.lastHomeTabId = null;
+      return;
+    }
+
+    const settings = state.snapshot.settings || DEFAULT_SETTINGS;
+    const engineName = SEARCH_ENGINE_LABELS[settings.search_engine] || "Google";
+    if (dom.homeEngineBadge) {
+      dom.homeEngineBadge.textContent = engineName;
+    }
+    if (dom.homeSearchInput) {
+      dom.homeSearchInput.placeholder =
+        "Pesquisar no " + engineName + " ou digitar endereço…";
+    }
+
+    if (dom.homeShortcutEditor) {
+      dom.homeShortcutEditor.classList.toggle("is-hidden", !state.homeEditor.open);
+    }
+
+    const shortcuts = Array.isArray(settings.home_shortcuts)
+      ? settings.home_shortcuts
+      : DEFAULT_HOME_SHORTCUTS;
+
+    if (dom.homeShortcutsGrid) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < shortcuts.length; i++) {
+        const sc = shortcuts[i];
+        const card = document.createElement("div");
+        card.className = "home-shortcut-card";
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.title = sc.title + " — " + sc.url;
+
+        const avatar = document.createElement("div");
+        avatar.className = "home-shortcut-avatar";
+        avatar.style.backgroundColor = ACCENT_PRESETS[i % ACCENT_PRESETS.length];
+        avatar.textContent = (sc.title || "?").trim().charAt(0).toUpperCase() || "?";
+        card.appendChild(avatar);
+
+        const meta = document.createElement("div");
+        meta.className = "home-shortcut-meta";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "home-shortcut-title";
+        titleEl.textContent = sc.title;
+        meta.appendChild(titleEl);
+
+        const domainEl = document.createElement("div");
+        domainEl.className = "home-shortcut-domain";
+        domainEl.textContent = extractHostLabel(sc.url);
+        meta.appendChild(domainEl);
+
+        card.appendChild(meta);
+
+        const actions = document.createElement("div");
+        actions.className = "home-shortcut-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "home-shortcut-action-btn";
+        editBtn.title = "Editar atalho";
+        editBtn.textContent = "✎";
+        editBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openHomeShortcutEditor(sc);
+        });
+        actions.appendChild(editBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "home-shortcut-action-btn is-remove";
+        delBtn.title = "Remover atalho";
+        delBtn.textContent = "×";
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          sendIpc({ type: "remove_home_shortcut", id: sc.id });
+        });
+        actions.appendChild(delBtn);
+
+        card.appendChild(actions);
+
+        card.addEventListener("click", () => {
+          sendIpc({ type: "navigate", url_or_query: sc.url });
+        });
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            sendIpc({ type: "navigate", url_or_query: sc.url });
+          }
+        });
+
+        frag.appendChild(card);
+      }
+      dom.homeShortcutsGrid.replaceChildren(frag);
+    }
+
+    if (
+      activeTab &&
+      state.lastHomeTabId !== activeTab.id &&
+      state.overlayStack.length === 0 &&
+      document.activeElement !== dom.omniboxInput &&
+      !state.homeEditor.open
+    ) {
+      state.lastHomeTabId = activeTab.id;
+      if (dom.homeSearchInput) {
+        dom.homeSearchInput.focus();
+      }
+    }
+  }
+
   function renderShell() {
     applyAppearance();
     renderToolbar();
     renderTabs();
+    renderHomeView();
 
     if (isOverlayOpen("profiles")) {
       renderProfilesModal();
@@ -1099,7 +1292,7 @@
     dom.btnLayoutHorizontal.classList.toggle("is-selected", settings.layout_mode === "horizontal");
 
     // Busca, timeout, max warm, badge
-    dom.settingsSearchEngine.value = settings.search_engine || "duck_duck_go";
+    dom.settingsSearchEngine.value = settings.search_engine || "google";
     dom.settingsIdleTimeout.value = String(
       settings.idle_timeout_secs !== undefined ? settings.idle_timeout_secs : 300
     );
@@ -1279,6 +1472,7 @@
         if (state.overlayStack.length > 0) {
           while (state.overlayStack.length > 0) closeTopOverlay();
         }
+        window.scrollTo(0, 0);
         dom.omniboxInput.focus();
         dom.omniboxInput.select();
         break;
@@ -1419,6 +1613,7 @@
           renderTabs();
           if (event.tab.id === state.snapshot.active_tab_id) {
             renderToolbar();
+            renderHomeView();
           }
         }
         break;
@@ -1519,6 +1714,18 @@
     dom.iconSidebarNewTab = $("icon-sidebar-new-tab");
     dom.iconSidebarHibernate = $("icon-sidebar-hibernate");
 
+    dom.homeView = $("home-view");
+    dom.homeEngineBadge = $("home-engine-badge");
+    dom.homeSearchForm = $("home-search-form");
+    dom.homeSearchIcon = $("home-search-icon");
+    dom.homeSearchInput = $("home-search-input");
+    dom.btnHomeAddShortcut = $("btn-home-add-shortcut");
+    dom.homeShortcutEditor = $("home-shortcut-editor");
+    dom.homeShortcutTitle = $("home-shortcut-title");
+    dom.homeShortcutUrl = $("home-shortcut-url");
+    dom.btnHomeEditorCancel = $("btn-home-editor-cancel");
+    dom.homeShortcutsGrid = $("home-shortcuts-grid");
+
     dom.contentEmptyState = $("content-empty-state");
     dom.btnEmptyNewTab = $("btn-empty-new-tab");
 
@@ -1588,6 +1795,7 @@
     setButtonIcon(dom.btnSettings, "settings");
     setButtonIcon(dom.iconSidebarNewTab, "plus");
     setButtonIcon(dom.iconSidebarHibernate, "moon");
+    setButtonIcon(dom.homeSearchIcon, "search");
     setButtonIcon(dom.paletteSearchIcon, "search");
     setButtonIcon(dom.btnCloseProfiles, "close");
     setButtonIcon(dom.btnCloseSettings, "close");
@@ -1638,6 +1846,55 @@
     dom.omniboxInput.addEventListener("focus", () => {
       dom.omniboxInput.select();
     });
+
+    if (dom.homeSearchForm) {
+      dom.homeSearchForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = dom.homeSearchInput ? dom.homeSearchInput.value.trim() : "";
+        if (val.length > 0) {
+          sendIpc({ type: "navigate", url_or_query: val });
+          dom.homeSearchInput.value = "";
+        }
+      });
+    }
+
+    if (dom.btnHomeAddShortcut) {
+      dom.btnHomeAddShortcut.addEventListener("click", () => {
+        if (state.homeEditor.open && !state.homeEditor.editingId) {
+          closeHomeShortcutEditor();
+        } else {
+          openHomeShortcutEditor(null);
+        }
+      });
+    }
+
+    if (dom.btnHomeEditorCancel) {
+      dom.btnHomeEditorCancel.addEventListener("click", () => closeHomeShortcutEditor());
+    }
+
+    if (dom.homeShortcutEditor) {
+      dom.homeShortcutEditor.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const title = dom.homeShortcutTitle ? dom.homeShortcutTitle.value.trim() : "";
+        const url = dom.homeShortcutUrl ? dom.homeShortcutUrl.value.trim() : "";
+        if (!title || !url) return;
+        if (state.homeEditor.editingId) {
+          sendIpc({
+            type: "update_home_shortcut",
+            id: state.homeEditor.editingId,
+            title,
+            url,
+          });
+        } else {
+          sendIpc({
+            type: "add_home_shortcut",
+            title,
+            url,
+          });
+        }
+        closeHomeShortcutEditor();
+      });
+    }
 
     // Command Palette
     dom.modalPalette.addEventListener("click", (e) => {

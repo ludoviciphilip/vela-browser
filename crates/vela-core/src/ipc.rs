@@ -5,6 +5,9 @@ pub const MAX_URL_BYTES: usize = 8192;
 pub const MAX_QUERY_BYTES: usize = 2048;
 pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_PROFILE_ID_BYTES: usize = 64;
+pub const MAX_SHORTCUT_TITLE_BYTES: usize = 64;
+pub const MAX_SHORTCUT_ID_BYTES: usize = 64;
+pub const MAX_HOME_SHORTCUTS: usize = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -70,6 +73,39 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct HomeShortcut {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+}
+
+pub fn default_home_shortcuts() -> Vec<HomeShortcut> {
+    vec![
+        HomeShortcut {
+            id: "google".to_string(),
+            title: "Google".to_string(),
+            url: "https://www.google.com".to_string(),
+        },
+        HomeShortcut {
+            id: "github".to_string(),
+            title: "GitHub".to_string(),
+            url: "https://github.com".to_string(),
+        },
+        HomeShortcut {
+            id: "youtube".to_string(),
+            title: "YouTube".to_string(),
+            url: "https://www.youtube.com".to_string(),
+        },
+        HomeShortcut {
+            id: "wikipedia".to_string(),
+            title: "Wikipedia".to_string(),
+            url: "https://www.wikipedia.org".to_string(),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProfileSettings {
     pub theme: ThemeKind,
     pub accent_color: String,
@@ -82,6 +118,8 @@ pub struct ProfileSettings {
     pub hibernation_whitelist: Vec<String>,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_home_shortcuts")]
+    pub home_shortcuts: Vec<HomeShortcut>,
 }
 
 impl Default for ProfileSettings {
@@ -94,9 +132,10 @@ impl Default for ProfileSettings {
             idle_timeout_secs: 300,
             max_warm_tabs: 4,
             show_hibernated_badge: true,
-            search_engine: SearchEngine::DuckDuckGo,
+            search_engine: SearchEngine::Google,
             hibernation_whitelist: Vec::new(),
             auto_check_updates: true,
+            home_shortcuts: default_home_shortcuts(),
         }
     }
 }
@@ -271,6 +310,18 @@ pub enum UiCommand {
     },
     CheckForUpdates,
     InstallUpdate,
+    AddHomeShortcut {
+        title: String,
+        url: String,
+    },
+    UpdateHomeShortcut {
+        id: String,
+        title: String,
+        url: String,
+    },
+    RemoveHomeShortcut {
+        id: String,
+    },
 }
 
 /// Eventos enviados pelo núcleo Rust para a Shell UI.
@@ -356,8 +407,26 @@ fn validate_ui_command(cmd: &UiCommand) -> Result<(), IpcParseError> {
             for domain in &settings.hibernation_whitelist {
                 check_str(domain, MAX_NAME_BYTES, "whitelist_domain")?;
             }
+            if settings.home_shortcuts.len() > MAX_HOME_SHORTCUTS {
+                return Err(IpcParseError::FieldTooLong("home_shortcuts"));
+            }
+            for sc in &settings.home_shortcuts {
+                check_str(&sc.id, MAX_SHORTCUT_ID_BYTES, "shortcut_id")?;
+                check_str(&sc.title, MAX_SHORTCUT_TITLE_BYTES, "shortcut_title")?;
+                check_str(&sc.url, MAX_URL_BYTES, "shortcut_url")?;
+            }
             Ok(())
         }
+        UiCommand::AddHomeShortcut { title, url } => {
+            check_str(title, MAX_SHORTCUT_TITLE_BYTES, "title")?;
+            check_str(url, MAX_URL_BYTES, "url")
+        }
+        UiCommand::UpdateHomeShortcut { id, title, url } => {
+            check_str(id, MAX_SHORTCUT_ID_BYTES, "id")?;
+            check_str(title, MAX_SHORTCUT_TITLE_BYTES, "title")?;
+            check_str(url, MAX_URL_BYTES, "url")
+        }
+        UiCommand::RemoveHomeShortcut { id } => check_str(id, MAX_SHORTCUT_ID_BYTES, "id"),
         UiCommand::ImportExternalProfile {
             detected_id,
             new_profile_name,
@@ -381,4 +450,42 @@ pub fn encode_core_event_script(event: &CoreEvent) -> Result<String, serde_json:
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029");
     Ok(format!("window.__velaOnEvent && window.__velaOnEvent({safe_json});"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_settings_uses_google_and_seed_shortcuts() {
+        let settings = ProfileSettings::default();
+        assert_eq!(settings.search_engine, SearchEngine::Google);
+        assert_eq!(settings.home_shortcuts.len(), 4);
+        assert_eq!(settings.home_shortcuts[0].title, "Google");
+    }
+
+    #[test]
+    fn parses_home_shortcut_commands_and_enforces_limits() {
+        let add_ok = parse_ui_command(
+            r#"{"type":"add_home_shortcut","title":"Rust","url":"https://www.rust-lang.org"}"#,
+        );
+        assert!(matches!(add_ok, Ok(UiCommand::AddHomeShortcut { .. })));
+
+        let upd_ok = parse_ui_command(
+            r#"{"type":"update_home_shortcut","id":"google","title":"G","url":"https://google.com"}"#,
+        );
+        assert!(matches!(upd_ok, Ok(UiCommand::UpdateHomeShortcut { .. })));
+
+        let rem_ok = parse_ui_command(r#"{"type":"remove_home_shortcut","id":"google"}"#);
+        assert!(matches!(rem_ok, Ok(UiCommand::RemoveHomeShortcut { .. })));
+
+        let too_long_title = format!(
+            r#"{{"type":"add_home_shortcut","title":"{}","url":"https://example.com"}}"#,
+            "a".repeat(MAX_SHORTCUT_TITLE_BYTES + 1)
+        );
+        assert!(matches!(
+            parse_ui_command(&too_long_title),
+            Err(IpcParseError::FieldTooLong("title"))
+        ));
+    }
 }

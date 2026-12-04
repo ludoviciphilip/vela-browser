@@ -1,5 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "linux")]
+use std::cell::Cell;
+#[cfg(target_os = "linux")]
+use std::rc::Rc;
 
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
@@ -16,7 +23,7 @@ use gtk::prelude::*;
 #[cfg(target_os = "linux")]
 use tao::platform::unix::WindowExtUnix;
 #[cfg(target_os = "linux")]
-use wry::WebViewBuilderExtUnix;
+use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -38,6 +45,11 @@ pub enum AppEvent {
     },
     HibernationTick,
     BackgroundUpdateReady,
+    ContainerResized {
+        width: f64,
+        height: f64,
+    },
+    GlobalShortcut(&'static str),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -85,6 +97,8 @@ pub trait WebEngine {
         visible: bool,
     ) -> Result<(), EngineError>;
 
+    fn hide_profile_tab_webviews(&self, profile_id: &ProfileId);
+
     fn set_shell_bounds(&self, width: f64, height: f64) -> Result<(), EngineError>;
 
     fn load_url(
@@ -117,6 +131,8 @@ pub trait WebEngine {
 pub struct WryEngine {
     window: Window,
     #[cfg(target_os = "linux")]
+    gtk_vbox: gtk::Box,
+    #[cfg(target_os = "linux")]
     gtk_fixed: gtk::Fixed,
     shell_webview: WebView,
     contexts: HashMap<ProfileId, WebContext>,
@@ -139,12 +155,22 @@ impl WryEngine {
         });
 
         let ipc_proxy = proxy.clone();
+        let initial_data_load_allowed = Arc::new(AtomicBool::new(true));
         let shell_builder = WebViewBuilder::new()
             .with_html(shell_html)
             .with_bounds(shell_rect)
-            .with_navigation_handler(|url| {
-                // The Shell UI only uses `with_html(...)` and `about:blank`.
-                Url::parse(&url).ok().as_ref().map(|u| u.as_str()) == Some("about:blank")
+            .with_navigation_handler(move |url| {
+                // `with_html(...)` uses `about:blank` on WebKitGTK/WKWebView and an initial
+                // `data:text/html;...` navigation on Windows WebView2.
+                if let Ok(parsed) = Url::parse(&url) {
+                    if parsed.as_str() == "about:blank" {
+                        return true;
+                    }
+                    if parsed.scheme() == "data" && url.starts_with("data:text/html;") {
+                        return initial_data_load_allowed.swap(false, Ordering::SeqCst);
+                    }
+                }
+                false
             })
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |req| {
@@ -152,15 +178,43 @@ impl WryEngine {
             });
 
         #[cfg(target_os = "linux")]
-        let (gtk_fixed, shell_webview) = {
+        let (gtk_vbox, gtk_fixed, shell_webview) = {
             let vbox = window
                 .default_vbox()
-                .ok_or(EngineError::MissingGtkContainer)?;
+                .ok_or(EngineError::MissingGtkContainer)?
+                .clone();
             let fixed = gtk::Fixed::new();
             vbox.pack_start(&fixed, true, true, 0);
             fixed.show_all();
+
+            // Observe `vbox` (not `fixed`) with deduplication so hiding/moving child WebViews
+            // never feeds back shrinking container allocations.
+            let alloc_proxy = proxy.clone();
+            let last_alloc = Rc::new(Cell::new((0i32, 0i32)));
+            vbox.connect_size_allocate(move |_, alloc| {
+                let w = alloc.width();
+                let h = alloc.height();
+                if w > 1 && h > 1 && last_alloc.get() != (w, h) {
+                    last_alloc.set((w, h));
+                    let _ = alloc_proxy.send_event(AppEvent::ContainerResized {
+                        width: f64::from(w),
+                        height: f64::from(h),
+                    });
+                }
+            });
+
+            let key_proxy = proxy.clone();
+            window.gtk_window().connect_key_press_event(move |_, event_key| {
+                if let Some(action) = match_gtk_shortcut(event_key) {
+                    let _ = key_proxy.send_event(AppEvent::GlobalShortcut(action));
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+
             let webview = shell_builder.build_gtk(&fixed)?;
-            (fixed, webview)
+            (vbox, fixed, webview)
         };
 
         #[cfg(not(target_os = "linux"))]
@@ -168,6 +222,8 @@ impl WryEngine {
 
         Ok(Self {
             window,
+            #[cfg(target_os = "linux")]
+            gtk_vbox,
             #[cfg(target_os = "linux")]
             gtk_fixed,
             shell_webview,
@@ -179,6 +235,34 @@ impl WryEngine {
 
     pub fn window(&self) -> &Window {
         &self.window
+    }
+
+    pub fn content_size(&self) -> (f64, f64) {
+        #[cfg(target_os = "linux")]
+        {
+            let w = self.gtk_vbox.allocated_width();
+            let h = self.gtk_vbox.allocated_height();
+            if w > 1 && h > 1 {
+                return (f64::from(w), f64::from(h));
+            }
+        }
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<f64>(self.window.scale_factor());
+        (size.width.max(1.0), size.height.max(1.0))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn apply_gtk_bounds(&self, wv: &WebView, rect: ViewportRect) {
+        let widget = wv.webview();
+        let x = rect.x.round() as i32;
+        let y = rect.y.round() as i32;
+        let w = rect.width.max(1.0).round() as i32;
+        let h = rect.height.max(1.0).round() as i32;
+        self.gtk_fixed.move_(&widget, x, y);
+        widget.set_size_request(w, h);
+        self.gtk_fixed.queue_resize();
     }
 
     fn get_tab_webview(
@@ -268,7 +352,14 @@ impl WebEngine for WryEngine {
         }
 
         #[cfg(target_os = "linux")]
-        let webview = builder.build_gtk(&self.gtk_fixed)?;
+        let webview = {
+            let wv = builder.build_gtk(&self.gtk_fixed)?;
+            self.apply_gtk_bounds(&wv, bounds);
+            if !visible {
+                wv.webview().set_visible(false);
+            }
+            wv
+        };
 
         #[cfg(not(target_os = "linux"))]
         let webview = builder.build_as_child(&self.window)?;
@@ -300,6 +391,8 @@ impl WebEngine for WryEngine {
     ) -> Result<(), EngineError> {
         let wv = self.get_tab_webview(profile_id, tab_id)?;
         wv.set_bounds(to_wry_rect(bounds))?;
+        #[cfg(target_os = "linux")]
+        self.apply_gtk_bounds(wv, bounds);
         Ok(())
     }
 
@@ -311,16 +404,36 @@ impl WebEngine for WryEngine {
     ) -> Result<(), EngineError> {
         let wv = self.get_tab_webview(profile_id, tab_id)?;
         wv.set_visible(visible)?;
+        #[cfg(target_os = "linux")]
+        {
+            wv.webview().set_visible(visible);
+            self.gtk_fixed.queue_resize();
+        }
         Ok(())
     }
 
+    fn hide_profile_tab_webviews(&self, profile_id: &ProfileId) {
+        for ((pid, _), wv) in &self.tab_webviews {
+            if pid == profile_id {
+                let _ = wv.set_visible(false);
+                #[cfg(target_os = "linux")]
+                wv.webview().set_visible(false);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        self.gtk_fixed.queue_resize();
+    }
+
     fn set_shell_bounds(&self, width: f64, height: f64) -> Result<(), EngineError> {
-        self.shell_webview.set_bounds(to_wry_rect(ViewportRect {
+        let rect = ViewportRect {
             x: 0.0,
             y: 0.0,
             width: width.max(1.0),
             height: height.max(1.0),
-        }))?;
+        };
+        self.shell_webview.set_bounds(to_wry_rect(rect))?;
+        #[cfg(target_os = "linux")]
+        self.apply_gtk_bounds(&self.shell_webview, rect);
         Ok(())
     }
 
@@ -460,4 +573,41 @@ fn is_allowed_web_content_url(raw: &str) -> bool {
         return false;
     };
     matches!(parsed.scheme(), "http" | "https") || parsed.as_str() == "about:blank"
+}
+
+#[cfg(target_os = "linux")]
+fn match_gtk_shortcut(event: &gdk::EventKey) -> Option<&'static str> {
+    let mods = event.state();
+    let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+    let alt = mods.contains(gdk::ModifierType::MOD1_MASK);
+    let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+
+    if !ctrl || alt {
+        return None;
+    }
+
+    let kv = event.keyval();
+    if kv == gdk::keys::constants::Tab || kv == gdk::keys::constants::ISO_Left_Tab {
+        return Some(if shift { "prev_tab" } else { "next_tab" });
+    }
+
+    let ch = kv.to_unicode()?.to_ascii_lowercase();
+    if shift {
+        return match ch {
+            'm' => Some("profiles"),
+            'h' => Some("hibernate_inactive"),
+            _ => None,
+        };
+    }
+
+    match ch {
+        't' => Some("new_tab"),
+        'w' => Some("close_tab"),
+        'l' => Some("focus_omnibox"),
+        'r' => Some("reload"),
+        'b' => Some("toggle_sidebar"),
+        'k' => Some("command_palette"),
+        ',' => Some("settings"),
+        _ => None,
+    }
 }

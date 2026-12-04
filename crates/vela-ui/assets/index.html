@@ -76,8 +76,43 @@
       </footer>
     </aside>
 
-    <!-- Área de Conteúdo (backdrop para WebView nativo) -->
-    <main id="content-area" class="content-area" aria-hidden="true">
+    <!-- Área de Conteúdo (backdrop para WebView nativo + Tela Inicial nativa) -->
+    <main id="content-area" class="content-area">
+      <section id="home-view" class="home-view is-hidden" aria-label="Tela inicial">
+        <div class="home-hero">
+          <div class="home-brand-row">
+            <span class="home-brand-mark">Vela</span>
+            <span id="home-engine-badge" class="home-engine-badge">Google</span>
+          </div>
+          <p class="home-subtitle">Navegação rápida, leve e silenciosa.</p>
+          <form id="home-search-form" class="home-search-box" autocomplete="off">
+            <span id="home-search-icon" class="home-search-icon" aria-hidden="true"></span>
+            <input id="home-search-input" class="home-search-input" type="text" placeholder="Pesquisar no Google ou digitar endereço…" autocomplete="off" spellcheck="false" aria-label="Pesquisar ou digitar endereço">
+            <button class="btn-accent home-search-submit" type="submit">Ir</button>
+          </form>
+        </div>
+
+        <section class="home-shortcuts-section" aria-label="Atalhos rápidos">
+          <div class="home-shortcuts-header">
+            <h2 class="home-shortcuts-title">Atalhos</h2>
+            <button id="btn-home-add-shortcut" class="btn-secondary home-add-shortcut-btn" type="button">+ Novo atalho</button>
+          </div>
+
+          <form id="home-shortcut-editor" class="home-shortcut-editor is-hidden" autocomplete="off">
+            <div class="home-editor-fields">
+              <input id="home-shortcut-title" class="text-input" type="text" maxlength="64" placeholder="Nome (ex: Gmail)" required>
+              <input id="home-shortcut-url" class="text-input" type="text" maxlength="2048" placeholder="URL (ex: https://mail.google.com)" required>
+            </div>
+            <div class="home-editor-actions">
+              <button id="btn-home-editor-cancel" class="btn-secondary" type="button">Cancelar</button>
+              <button id="btn-home-editor-save" class="btn-accent" type="submit">Salvar</button>
+            </div>
+          </form>
+
+          <div id="home-shortcuts-grid" class="home-shortcuts-grid"></div>
+        </section>
+      </section>
+
       <div id="content-empty-state" class="content-empty-state is-hidden">
         <div class="empty-brand-mark">Vela</div>
         <p class="empty-subtitle">Navegação leve com hibernação inteligente de abas.</p>
@@ -226,8 +261,8 @@
           <div class="setting-block">
             <label class="field-label" for="settings-search-engine">Mecanismo de busca padrão</label>
             <select id="settings-search-engine" class="select-input">
-              <option value="duck_duck_go">DuckDuckGo</option>
               <option value="google">Google</option>
+              <option value="duck_duck_go">DuckDuckGo</option>
               <option value="brave">Brave Search</option>
               <option value="startpage">Startpage</option>
             </select>

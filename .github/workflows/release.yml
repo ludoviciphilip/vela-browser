@@ -23,24 +23,24 @@ jobs:
           - os: ubuntu-latest
             asset: vela-linux-x86_64.tar.gz
             bin: vela
-            archive: tar
+            archive: linux
           - os: macos-latest
             asset: vela-macos-aarch64.tar.gz
             bin: vela
-            archive: tar
+            archive: macos
           - os: windows-latest
             asset: vela-windows-x86_64.zip
             bin: vela.exe
-            archive: zip
+            archive: windows
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux WebKitGTK dependencies
+      - name: Install Linux WebKitGTK & AppImage dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libfuse2
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -49,26 +49,68 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package tar.gz (Unix)
-        if: matrix.archive == 'tar'
+      - name: Package Linux tar.gz and AppImage
+        if: matrix.archive == 'linux'
+        shell: bash
+        run: |
+          mkdir -p dist AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/icons/hicolor/512x512/apps
+
+          # Portable tar.gz (used by built-in vela-updater)
+          tar -C target/release -czf "dist/vela-linux-x86_64.tar.gz" "vela"
+          (cd dist && sha256sum "vela-linux-x86_64.tar.gz" > "vela-linux-x86_64.tar.gz.sha256")
+
+          # AppImage
+          cp target/release/vela AppDir/usr/bin/vela
+          chmod +x AppDir/usr/bin/vela
+          cp packaging/linux/AppRun AppDir/AppRun
+          chmod +x AppDir/AppRun
+          cp packaging/linux/vela.desktop AppDir/vela.desktop
+          cp packaging/linux/vela.desktop AppDir/usr/share/applications/vela.desktop
+          cp assets/icons/vela-256.png AppDir/vela.png
+          cp assets/icons/vela-256.png AppDir/.DirIcon
+          cp assets/icons/vela-256.png AppDir/usr/share/icons/hicolor/256x256/apps/vela.png
+          cp assets/icons/vela-512.png AppDir/usr/share/icons/hicolor/512x512/apps/vela.png
+
+          curl -fsSL -o appimagetool-x86_64.AppImage "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run AppDir "dist/vela-linux-x86_64.AppImage"
+          (cd dist && sha256sum "vela-linux-x86_64.AppImage" > "vela-linux-x86_64.AppImage.sha256")
+
+      - name: Package macOS tar.gz
+        if: matrix.archive == 'macos'
         shell: bash
         run: |
           mkdir -p dist
           tar -C target/release -czf "dist/${{ matrix.asset }}" "${{ matrix.bin }}"
-          if command -v sha256sum >/dev/null 2>&1; then
-            (cd dist && sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
-          else
-            (cd dist && shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
-          fi
+          (cd dist && shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
 
-      - name: Package zip (Windows)
-        if: matrix.archive == 'zip'
+      - name: Package Windows Installer and zip
+        if: matrix.archive == 'windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target\release\${{ matrix.bin }}" -DestinationPath "dist\${{ matrix.asset }}" -Force
-          $hash = (Get-FileHash "dist\${{ matrix.asset }}" -Algorithm SHA256).Hash.ToLower()
-          "$hash  ${{ matrix.asset }}" | Out-File -FilePath "dist\${{ matrix.asset }}.sha256" -Encoding ascii -NoNewline
+
+          # Portable zip (used by built-in vela-updater)
+          Compress-Archive -Path "target\release\${{ matrix.bin }}" -DestinationPath "dist\vela-windows-x86_64.zip" -Force
+          $zipHash = (Get-FileHash "dist\vela-windows-x86_64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  vela-windows-x86_64.zip" | Out-File -FilePath "dist\vela-windows-x86_64.zip.sha256" -Encoding ascii
+
+          # Inno Setup Installer
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultIscc) {
+              $iscc = $defaultIscc
+            } else {
+              choco install innosetup -y
+              $iscc = $defaultIscc
+            }
+          }
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $ver -or $ver -eq "main") { $ver = "0.1.0" }
+          & $iscc "/DMyAppVersion=$ver" "packaging\windows\vela.iss"
+          $setupHash = (Get-FileHash "dist\vela-windows-x86_64-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$setupHash  vela-windows-x86_64-setup.exe" | Out-File -FilePath "dist\vela-windows-x86_64-setup.exe.sha256" -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
@@ -101,10 +143,14 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            release-assets/vela-linux-x86_64.AppImage
+            release-assets/vela-linux-x86_64.AppImage.sha256
             release-assets/vela-linux-x86_64.tar.gz
             release-assets/vela-linux-x86_64.tar.gz.sha256
             release-assets/vela-macos-aarch64.tar.gz
             release-assets/vela-macos-aarch64.tar.gz.sha256
+            release-assets/vela-windows-x86_64-setup.exe
+            release-assets/vela-windows-x86_64-setup.exe.sha256
             release-assets/vela-windows-x86_64.zip
             release-assets/vela-windows-x86_64.zip.sha256
             release-assets/SHA256SUMS.txt

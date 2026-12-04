@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#070b14"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sailMain" x1="20%" y1="10%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="45%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="sailWing" x1="0%" y1="20%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="wake" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#7dd3fc" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle background -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#glow)"/>
+  <rect x="26" y="26" width="460" height="460" rx="110" fill="none" stroke="#38bdf8" stroke-opacity="0.24" stroke-width="4"/>
+
+  <!-- Left forward sail -->
+  <path d="M 248 96 C 194 184 150 264 148 336 L 248 346 Z" fill="url(#sailMain)"/>
+  <!-- Right wind-filled jib forming stylized 'V' -->
+  <path d="M 268 156 C 328 214 364 274 358 338 L 266 346 Z" fill="url(#sailWing)" opacity="0.95"/>
+  <!-- Crisp luminous keel / wake curve -->
+  <path d="M 116 374 Q 256 414 396 368 Q 256 392 116 374 Z" fill="url(#wake)"/>
+</svg>
