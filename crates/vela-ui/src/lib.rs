@@ -9,6 +9,10 @@ const SHELL_HTML: &str = include_str!("../assets/index.html");
 const SHELL_CSS: &str = include_str!("../assets/styles.css");
 const SHELL_JS: &str = include_str!("../assets/app.js");
 
+fn normalize_lf(content: &str) -> String {
+    content.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Calcula o token CSP `'sha256-...'` em Base64 para o conteúdo exato informado.
 fn sha256_csp_token(content: &str) -> String {
     let digest = Sha256::digest(content.as_bytes());
@@ -18,14 +22,18 @@ fn sha256_csp_token(content: &str) -> String {
 /// Constrói o HTML completo da Shell UI do Vela Browser com CSS e JS inline
 /// protegidos por Content-Security-Policy estrita via hashes SHA-256.
 pub fn build_shell_html() -> String {
-    let style_hash = sha256_csp_token(SHELL_CSS);
-    let script_hash = sha256_csp_token(SHELL_JS);
+    let shell_html = normalize_lf(SHELL_HTML);
+    let shell_css = normalize_lf(SHELL_CSS);
+    let shell_js = normalize_lf(SHELL_JS);
+
+    let style_hash = sha256_csp_token(&shell_css);
+    let script_hash = sha256_csp_token(&shell_js);
 
     let mut out = String::with_capacity(
-        SHELL_HTML.len() + SHELL_CSS.len() + SHELL_JS.len() + style_hash.len() + script_hash.len(),
+        shell_html.len() + shell_css.len() + shell_js.len() + style_hash.len() + script_hash.len(),
     );
 
-    let mut rest = SHELL_HTML;
+    let mut rest = shell_html.as_str();
     while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
         let after_open = &rest[start + 2..];
@@ -34,8 +42,8 @@ pub fn build_shell_html() -> String {
             match key {
                 "STYLE_HASH" => out.push_str(&style_hash),
                 "SCRIPT_HASH" => out.push_str(&script_hash),
-                "STYLES" => out.push_str(SHELL_CSS),
-                "SCRIPT" => out.push_str(SHELL_JS),
+                "STYLES" => out.push_str(&shell_css),
+                "SCRIPT" => out.push_str(&shell_js),
                 other => {
                     out.push_str("{{");
                     out.push_str(other);
@@ -81,9 +89,11 @@ mod tests {
     #[test]
     fn build_shell_html_contains_exact_sha256_hashes_and_strict_csp() {
         let html = build_shell_html();
+        let norm_css = normalize_lf(SHELL_CSS);
+        let norm_js = normalize_lf(SHELL_JS);
 
-        let expected_style_hash = sha256_csp_token(SHELL_CSS);
-        let expected_script_hash = sha256_csp_token(SHELL_JS);
+        let expected_style_hash = sha256_csp_token(&norm_css);
+        let expected_script_hash = sha256_csp_token(&norm_js);
 
         assert!(
             html.contains(&format!("style-src {expected_style_hash};")),
@@ -101,8 +111,19 @@ mod tests {
         assert!(html.contains("base-uri 'none';"));
         assert!(html.contains("form-action 'none';"));
 
-        assert!(html.contains(&format!("<style>{SHELL_CSS}</style>")));
-        assert!(html.contains(&format!("<script>{SHELL_JS}</script>")));
+        assert!(html.contains(&format!("<style>{norm_css}</style>")));
+        assert!(html.contains(&format!("<script>{norm_js}</script>")));
+        assert!(!html.contains('\r'), "HTML gerado não deve conter CR (\\r)");
+    }
+
+    #[test]
+    fn normalize_lf_produces_identical_csp_hashes_for_crlf_and_lf() {
+        let lf = "body {\n  color: red;\n}\n";
+        let crlf = "body {\r\n  color: red;\r\n}\r\n";
+        assert_eq!(
+            sha256_csp_token(&normalize_lf(lf)),
+            sha256_csp_token(&normalize_lf(crlf))
+        );
     }
 
     #[test]
