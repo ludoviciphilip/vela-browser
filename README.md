@@ -1,44 +1,81 @@
 # Vela Browser
 
-Navegador web nativo, rápido e de baixo consumo de RAM/CPU escrito em **Rust** (`tao` + `wry` + SQLite), projetado para Linux (Wayland & X11), Windows e macOS.
+[![CI](https://github.com/ludoviciphilip/vela-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/ludoviciphilip/vela-browser/actions/workflows/ci.yml)
+[![Release](https://github.com/ludoviciphilip/vela-browser/actions/workflows/release.yml/badge.svg)](https://github.com/ludoviciphilip/vela-browser/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Destaques
+A fast, lightweight, cross-platform native web browser written in **Rust** (`tao` + `wry` + SQLite), built to eliminate the memory and CPU bloat of modern browsers without sacrificing visual polish or daily-driver ergonomics.
 
-- **Baixo consumo de RAM (Hibernação inteligente):** ciclo de vida `Active` → `Warm` → `Hibernated` com política dupla (timeout de inatividade + teto LRU), restaurando apenas a aba ativa na inicialização (*lazy session restore*) e preservando abas fixadas (*pinned*) e domínios na *whitelist*.
-- **Interface moderna & personalizável:** alternância instantânea entre **abas verticais** (sidebar estilo Arc/Zen) e **horizontais**, 4 temas integrados (`Vela Dark`, `Vela Light`, `Midnight`, `Nord`) e cor de destaque por perfil.
-- **Perfis isolados + Importação de outros navegadores:** diretórios/bancos SQLite e `WebContext` separados por perfil, com detecção automática de perfis do **Chrome, Chromium, Brave, Edge e Firefox** (importando favoritos e histórico com segurança via cópia temporária read-only).
-- **Command Palette (`Ctrl+K`):** busca instantânea em abas abertas, favoritos e histórico (SQLite FTS5).
-- **Atualizações automáticas:** verificação e instalação segura direto via **GitHub Releases** com validação de checksum SHA-256.
+## Priorities
 
-## Atalhos Principais
+1. **Performance** — Native Rust core, instant startup via lazy session restore, and SQLite FTS5 search.
+2. **Low Memory & CPU Footprint** — Aggressive tab hibernation (`Active` → `Warm` → `Hibernated`) that destroys background WebViews and frees RAM down to metadata.
+3. **Beauty & Customization** — Dual switchable layout (Arc/Zen-style vertical sidebar or classic horizontal tab strip), 4 built-in themes (`Vela Dark`, `Vela Light`, `Midnight`, `Nord`), and per-profile accent colors.
+4. **Cross-Browser Compatibility** — Automatic profile discovery and safe read-only import of bookmarks and history from **Chrome, Chromium, Brave, Microsoft Edge, and Mozilla Firefox**.
 
-| Atalho | Ação |
+---
+
+## Key Features
+
+- **Smart Tab Hibernation:** Dual-policy memory manager combining an idle timeout and an LRU cap on background `Warm` tabs, while protecting `pinned` tabs and user-whitelisted domains.
+- **Lazy Session Restore:** Reopening a profile with dozens of tabs creates only **one** WebView for the active tab; all other tabs stay `Hibernated` until clicked.
+- **Isolated Multi-Profile Architecture:** Each profile gets its own `0700` directory, `WebContext` (cookies/storage/cache), and SQLite WAL database.
+- **One-Click Browser Import:** Detects local Chrome/Chromium/Brave/Edge (`Local State`) and Firefox (`profiles.ini`) profiles, allowing you to import into a brand-new Vela profile or merge into your active profile.
+- **Command Palette (`Ctrl+K`):** Instant unified search across open tabs, bookmarks, and FTS5 browsing history.
+- **Verified Auto-Updates:** Checks GitHub Releases (`ludoviciphilip/vela-browser`), verifies `SHA256SUMS.txt`, protects archive extraction against path traversal, and safely replaces the binary.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| `Ctrl+T` | Nova aba |
-| `Ctrl+W` | Fechar aba (protege abas fixadas) |
-| `Ctrl+L` | Focar barra de endereço |
-| `Ctrl+R` | Recarregar aba |
-| `Ctrl+B` | Alternar layout Vertical ↔ Horizontal |
-| `Ctrl+K` | Command Palette |
-| `Ctrl+Shift+M` | Gerenciador de Perfis e Importação |
-| `Ctrl+Shift+H` | Hibernar abas inativas |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Próxima aba / Aba anterior |
-| `Escape` | Fechar overlay aberto |
+| `Ctrl+T` | Open a new tab |
+| `Ctrl+W` | Close active tab (pinned tabs are protected) |
+| `Ctrl+L` | Focus and select the address bar |
+| `Ctrl+R` | Reload active tab (wakes it if hibernated) |
+| `Ctrl+B` | Toggle/collapse vertical sidebar |
+| `Ctrl+K` | Open Command Palette |
+| `Ctrl+Shift+M` | Open Profile Manager & Browser Importer |
+| `Ctrl+Shift+H` | Hibernate all unprotected inactive tabs |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycle to next / previous tab |
+| `Escape` | Close top modal overlay or blur address bar |
 
-## Build Local
+---
 
-### Dependências de sistema
-- **Linux (Ubuntu/Debian):** `sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev`
-- **Linux (Arch):** `gtk3` e `webkit2gtk-4.1`
-- **macOS / Windows:** usa WebView nativa do sistema (`WKWebView` / `WebView2`).
+## Building from Source
 
-### Executar & Testar
+### System Dependencies
+
+- **Linux (Ubuntu / Debian):**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+  ```
+- **Linux (Arch):**
+  ```bash
+  sudo pacman -S gtk3 webkit2gtk-4.1
+  ```
+- **macOS & Windows:** Uses the OS-provided WebView runtime (`WKWebView` on macOS, `WebView2` on Windows).
+
+### Build, Test & Run
 
 ```bash
 cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release
 ```
 
-## Licença
+---
 
-Distribuído sob a licença **MIT**. Veja [LICENSE](LICENSE) para detalhes.
+## Documentation
+
+- [Architecture Overview](docs/ARCHITECTURE.md) — Workspace crates, multi-WebView Linux Wayland/X11 layout, hibernation lifecycle, and SQLite schema.
+- [IPC Protocol Reference](docs/IPC_PROTOCOL.md) — Typed `UiCommand` / `CoreEvent` contract and payload bounds.
+- [Security Architecture](docs/SECURITY.md) — Profile isolation, canonical URL policy, strict SHA-256 CSP, read-only browser import, and verified updates.
+- [Roadmap](docs/ROADMAP.md) — Implemented scope (`v0.1.0`) and upcoming milestones.
+- [Contributing Guide](CONTRIBUTING.md) — Local checks, commit conventions, and release workflow.
+- [Agent Collaboration Guide](AGENTS.md) (and [CLAUDE.md](CLAUDE.md)) — Invariants, crate boundaries, and reusable skills in `.agents/skills/`.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
